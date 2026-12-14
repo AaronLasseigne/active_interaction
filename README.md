@@ -41,6 +41,7 @@ If ActiveModel deals with your nouns, then ActiveInteraction handles your verbs.
     - [Destroy](#destroy)
     - [Edit](#edit)
     - [Update](#update)
+    - [Strong parameters are necessary](#strong-parameters-are-necessary)
 - [Advanced usage](#advanced-usage)
   - [Callbacks](#callbacks)
   - [Composition](#composition)
@@ -928,7 +929,9 @@ falls back to rendering the new action.
 ``` rb
 # POST /accounts
 def create
-  outcome = CreateAccount.run(params.fetch(:account, {}))
+  outcome = CreateAccount.run(
+    params.require(:account).permit(:first_name, :last_name)
+  )
 
   if outcome.valid?
     redirect_to(outcome.result)
@@ -938,13 +941,6 @@ def create
   end
 end
 ```
-
-Note that we have to pass a hash to `.run`. Passing `nil` is an error.
-
-Since we're using an interaction, we don't need strong parameters. The
-interaction will ignore any inputs that weren't defined by filters. So you can
-forget about `params.require` and `params.permit` because interactions handle
-that for you.
 
 #### Destroy
 
@@ -1031,7 +1027,9 @@ edit page.
 ``` rb
 # PUT /accounts/:id
 def update
-  inputs = { account: find_account! }.reverse_merge(params[:account])
+  inputs = { account: find_account! }.reverse_merge(
+    params.require(:account).permit(:first_name, :last_name)
+  )
   outcome = UpdateAccount.run(inputs)
 
   if outcome.valid?
@@ -1041,6 +1039,48 @@ def update
     render(:edit)
   end
 end
+```
+
+#### Strong parameters are necessary
+
+Sometimes an interaction not only accepts user inputs, but also server-side
+arguments. For example, this interaction is shared by two controller actions.
+When a signed in user creates an account for someone else, the server passes
+`current_user` so it can be recorded. When a visitor signs up, there is no
+current user.
+
+``` rb
+class CreateAccount < ActiveInteraction::Base
+  string :first_name, :last_name
+  record :current_user, class: User, default: nil
+
+  def execute
+    account = Account.new(inputs)
+
+    unless account.save
+      errors.merge!(account.errors)
+    end
+
+    account
+  end
+end
+```
+
+The sign up action has no `current_user` to pass, so it is tempting to pass 
+the request parameters straight to the interaction. This is a security hole.
+A `record` filter also accepts an ID, so a visitor can add
+ `account[current_user]=1` to their request and act as that user.
+For this reason, it is recommended to still use StrongParameter to permit 
+only the inputs that the user is allowed to set.
+
+``` rb
+# Unsafe: a visitor can set `current_user`.
+CreateAccount.run(params.require(:account))
+
+# Safe: `current_user` from the request is dropped.
+CreateAccount.run(
+  params.require(:account).permit(:first_name, :last_name)
+)
 ```
 
 ## Advanced usage
@@ -1301,7 +1341,9 @@ end
 
 # POST /accounts
 def create
-  outcome = CreateAccount.run(params.fetch(:account, {}))
+  outcome = CreateAccount.run(
+    params.require(:account).permit(:first_name, :last_name)
+  )
 
   if outcome.valid?
     redirect_to(outcome.result)
